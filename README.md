@@ -1,5 +1,7 @@
 # 통문 · PhoneMan Android
 
+[![통문 설치판 v0.0.1](https://img.shields.io/badge/tongctl-v0.0.1-222222)](https://github.com/tongmun/tongctl/releases/tag/v0.0.1)
+
 용골 v1.2.1의 통문 OpenAPI·AsyncAPI 계약, Kotlin 생성기, Android Keystore와 사용자 진입점을 사용한다. Android 앱 이름은 **통문**, 패키지는 `com.tongmun.phoneman`이다. 사진·녹음은 파일을 올리고 참조를 지정 수신자에게 전달한다. SMS는 발신번호와 본문이 메시지에 직접 들어간다. 앱이 직접 통화를 녹음하거나 업무를 분류하지 않는다.
 
 **현재 단계는 로컬 시험 완료다.** 운영 주소는 [모바일 설정](yongol/mobile.yaml)의 `https://jw.tongmun.com`이다. 운영 서버에 연결하거나 배포하지 않았다. 화면의 ‘완료’는 통문이 메시지 접수를 확인했다는 뜻이다. 수신 토문의 업무 완료나 장기 보관을 보장하지 않는다.
