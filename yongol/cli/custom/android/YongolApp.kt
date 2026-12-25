@@ -23,6 +23,7 @@ fun YongolApp() {
     var link by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var paired by remember { mutableStateOf(c.prefs().getBoolean("paired",false)) }
+    var pending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var active by remember { mutableStateOf(emptySet<Source>()) }
     var choice by remember { mutableStateOf<Source?>(null) }
@@ -41,6 +42,7 @@ fun YongolApp() {
         choice=null
     }
     LaunchedEffect(Unit) {
+        pending=withContext(Dispatchers.IO) { !paired && BearerVault(c).load()!=null }
         Spool.setup(c)
         while(isActive) {
             refresh()
@@ -66,18 +68,29 @@ fun YongolApp() {
                         scope.launch {
                             try {
                                 withContext(Dispatchers.IO) {
-                                    Transport().authorize(c) { code,url ->
-                                        scope.launch { note="확인 코드  $code"; link=url }
+                                    if(BearerVault(c).load()==null) {
+                                        Transport().authorize(c) { code,url ->
+                                            scope.launch { note="확인 코드  $code"; link=url }
+                                        }
                                     }
+                                    Transport(requireNotNull(BearerVault(c).load())).verifyDevice()
                                 }
                                 paired=true
                                 c.prefs().edit().putBoolean("paired",true).apply()
                                 Spool.setup(c)
                                 note="연결했습니다."
-                            } catch(e:Exception) { note="연결 실패 · 다시 시도하세요." }
+                            } catch(e:Exception) {
+                                pending=withContext(Dispatchers.IO) { BearerVault(c).load()!=null }
+                                note=if(pending) "기기 등록을 확인하지 못했습니다. 승인과 통신 상태를 확인하세요." else "연결 실패 · 다시 시도하세요."
+                            }
                             finally { busy=false; link="" }
                         }
-                    }) { Text("통문 연결") }
+                    }) { Text(if(pending) "기기 등록 재확인" else "통문 연결") }
+                    if(pending && !busy) TextButton(onClick={
+                        BearerVault(c).clear()
+                        pending=false
+                        note="기기에서 승인 키를 지웠습니다."
+                    }) { Text("기기에서 키 지우기") }
                     if(link.isNotEmpty()) Button(onClick={
                         c.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }) { Text("브라우저로 승인") }
@@ -107,6 +120,7 @@ fun YongolApp() {
                         BearerVault(c).clear()
                         Spool.setup(c)
                         paired=false
+                        pending=false
                         note="연결 해제 · 대기 자료는 기기에 남아 있습니다."
                     }) { Text("연결 해제") }
                 }

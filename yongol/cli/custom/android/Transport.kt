@@ -27,7 +27,7 @@ class Transport(private val key: String = "") {
         query.forEach { (name,v) -> url.addQueryParameter(name,v) }
         val body = part?.toRequestBody("application/octet-stream".toMediaType())
             ?: data.toString().toRequestBody("application/json".toMediaType())
-        val req = Request.Builder().url(url.build()).method(op.method,body)
+        val req = Request.Builder().url(url.build()).method(op.method,if(op.method=="GET") null else body)
         if (op.bearer) req.header("Authorization",bearerHeader(key))
         return client.newCall(req.build()).execute().use {
             check(it.isSuccessful)
@@ -35,6 +35,12 @@ class Transport(private val key: String = "") {
                 require(!src.request(65537)); src.readUtf8()
             }.orEmpty().ifBlank { "{}" })
         }
+    }
+
+    fun verifyDevice():Boolean {
+        val identity=http("Whoami")
+        check(identity.getString("name")=="phoneman" && identity.getString("actor_kind")=="tomun")
+        return true
     }
 
     fun authorize(ctx:Context, show:(String,String)->Unit) {

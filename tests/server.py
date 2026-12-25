@@ -3,6 +3,7 @@ import datetime as dt, hashlib, ssl,base64,os
 state={}
 files={}
 seen=set()
+topics=['phoneman.photo.created','phoneman.recording.created','phoneman.sms.received']
 def log(*a): print(dt.datetime.now().isoformat(timespec='seconds'),*a,flush=True)
 def sha(b): return hashlib.sha256(b).hexdigest()
 async def handler(r):
@@ -10,13 +11,21 @@ async def handler(r):
  if p=='/': return web.Response(text="local test")
  if p=='/v1/login/requests':
   j=await r.json()
-  assert j['name']=='phoneman' and set(j['publish'])=={'phoneman.photo.created','phoneman.recording.created','phoneman.sms.received'}
+  assert j['name']=='phoneman' and sorted(j['publish'])==topics
+  assert "actor_kind" not in j and j["subscribe"]==[] and 'subscription_rules' not in j
   state['key']=j['key_hash']
   log('request',j['publish'])
   return web.json_response(dict(request_id='emulator',user_code='TEST',verification_url='https://localhost:18449/v1/login?user_code=TEST',interval=2,expires_at=(dt.datetime.now(dt.timezone.utc)+dt.timedelta(minutes=10)).isoformat()))
  if p=='/v1/login/poll': return web.json_response(dict(status='approved',name='phoneman'))
  if sha(r.headers.get('Authorization','').removeprefix('Bearer ').encode())!=state.get('key'): raise web.HTTPUnauthorized()
  if os.path.exists("offline"): log("offline",p); raise web.HTTPServiceUnavailable()
+ if p=="/v1/whoami":
+  actor=open("identity.txt").read().strip() if os.path.exists("identity.txt") else "tomun"
+  log("identity",actor)
+  body=dict(name="phoneman",publish=topics,subscribe=[])
+  if actor!="missing": body["actor_kind"]=actor
+  return web.json_response(body)
+ assert not os.path.exists("identity.txt") or open("identity.txt").read().strip()=="tomun"
  if p=='/v1/files':
   j=await r.json()
   ref='tmf1_'+base64.urlsafe_b64encode(hashlib.sha256(j["message_id"].encode()).digest()).decode().rstrip('=')
@@ -45,6 +54,7 @@ async def handler(r):
   await ws.prepare(r)
   j=await ws.receive_json()
   assert j['kind']=='report' and j['type']=='publish' and j['publisher']=='phoneman' and j['version']==1
+  assert 'actor_kind' not in j and j['topic'] in topics and 'subscription_rules' not in j and 'reply_to' not in j
   assert j['recipient']==('imageman' if j['topic']=='phoneman.photo.created' else 'talkman')
   if j['topic']!='phoneman.sms.received':
    f=files[j['payload']['file_id']]

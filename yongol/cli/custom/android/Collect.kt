@@ -125,6 +125,7 @@ class Queue(private val c:Context):SQLiteOpenHelper(c,"jobs",null,1) {
     fun send():Boolean {
         val token=BearerVault(c).load() ?: return false
         val api=Transport(token)
+        val verified by lazy { api.verifyDevice() }
         var retry=false
         readableDatabase.rawQuery("SELECT id,src,stamp,data,hash FROM q WHERE done=0 ORDER BY rowid",null).use {
             while(it.moveToNext()) {
@@ -145,6 +146,7 @@ class Queue(private val c:Context):SQLiteOpenHelper(c,"jobs",null,1) {
                         c.prefs().edit().putBoolean("held",true).apply()
                         continue
                     }
+                    check(verified)
                     val payload=scope.getJSONObject("body")
                     val file=File(c.noBackupFilesDir,id)
                     if(!it.isNull(4)) payload.put("file_id",api.upload(id,file,it.getString(4),allowed))
