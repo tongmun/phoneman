@@ -6,7 +6,7 @@
   <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
   <uses-permission android:name="android.permission.RECEIVE_SMS"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-  <application xmlns:tools="http://schemas.android.com/tools" android:label="통문" tools:replace="android:label">
+  <application android:icon="@mipmap/tongmun" xmlns:tools="http://schemas.android.com/tools" android:label="통문" tools:replace="android:label">
     <receiver android:name="yongol.app.SmsInbox" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
       <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED"/></intent-filter>
     </receiver>

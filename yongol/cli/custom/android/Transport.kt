@@ -19,6 +19,27 @@ fun digest() = MessageDigest.getInstance("SHA-256")
 private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
 
+// 화면에는 고정 문구와 HTTP 상태만 노출한다. 응답 본문과 요청 URL에는 승인 정보가 있다.
+internal class PairingFailure(val description: String) : Exception()
+
+private fun httpFailure(operation: String, status: Int): PairingFailure {
+    val stage = when (operation) {
+        "StartLogin" -> "기기 연결 요청"
+        "PollLogin" -> "승인 상태 확인"
+        "Whoami" -> "기기 등록 확인"
+        else -> "전송"
+    }
+    val message = when (status) {
+        401 -> "인증을 확인해 주세요."
+        403 -> "접근이 거부됐습니다. 통문 관리자에게 문의하세요."
+        404 -> if (operation == "PollLogin") "새 연결을 요청하세요." else "서버 경로를 확인해 주세요."
+        429 -> "요청이 많습니다. 잠시 뒤 다시 시도하세요."
+        in 500..599 -> "서버가 응답할 수 없습니다. 잠시 뒤 다시 시도하세요."
+        else -> "서버가 요청을 처리하지 못했습니다."
+    }
+    return PairingFailure("$stage 실패 (HTTP $status)\n$message")
+}
+
 class Transport(private val key: String = "") {
     private fun http(id:String, data:JSONObject = JSONObject(), part:ByteArray? = null,
                      query:Map<String,String> = emptyMap()):JSONObject {
@@ -30,7 +51,7 @@ class Transport(private val key: String = "") {
         val req = Request.Builder().url(url.build()).method(op.method,if(op.method=="GET") null else body)
         if (op.bearer) req.header("Authorization",bearerHeader(key))
         return client.newCall(req.build()).execute().use {
-            check(it.isSuccessful)
+            if (!it.isSuccessful) throw httpFailure(id, it.code)
             JSONObject(it.body?.source()?.let { src ->
                 require(!src.request(65537)); src.readUtf8()
             }.orEmpty().ifBlank { "{}" })
@@ -39,23 +60,40 @@ class Transport(private val key: String = "") {
 
     fun verifyDevice():Boolean {
         val identity=http("Whoami")
-        check(identity.getString("name")=="phoneman" && identity.getString("actor_kind")=="tomun")
+        if (identity.optString("name") != "phoneman" || identity.optString("actor_kind") != "tomun")
+            throw PairingFailure("통문 관리자가 이 기기를 책상토문으로 등록하면 다시 확인하세요.")
         return true
     }
 
-    fun authorize(ctx:Context, show:(String,String)->Unit) {
+    suspend fun authorize(ctx:Context, recovering:(Boolean)->Unit, show:suspend (String,String)->Unit) {
         val token = "tmk1_"+Base64.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) },
             Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE)
         val start = http("StartLogin",JSONObject().put("name","phoneman")
             .put("key_hash",digest().digest(token.toByteArray()).hex())
             .put("publish",JSONArray(Source.values().map { it.topic })).put("subscribe",JSONArray()))
         val url = start.getString("verification_url")
-        require(url.startsWith("$ORIGIN/") && !url.contains('\\'))
-        show(start.getString("user_code"),url)
+        val code = start.getString("user_code")
+        val expected = originUrl.newBuilder().encodedPath("/v1/login")
+            .query(null).addQueryParameter("user_code", code).build()
+        if (code.isBlank() || expected.scheme != "https" || url != expected.toString())
+            throw PairingFailure("승인 페이지 주소 또는 코드가 일치하지 않습니다.")
         val deadline = Instant.parse(start.getString("expires_at"))
-        while(Instant.now().isBefore(deadline)) {
-            Thread.sleep(start.getLong("interval").coerceIn(1L,30L)*1000)
-            val answer = http("PollLogin",JSONObject().put("request_id",start.getString("request_id")))
+        if (Instant.now().isBefore(deadline)) show(code, url)
+        val interval = start.getLong("interval").coerceAtLeast(1)
+        val poll = JSONObject().put("request_id", start.getString("request_id"))
+        while (true) {
+            val left = java.time.Duration.between(Instant.now(), deadline).toMillis()
+            if (left <= 0) break
+            kotlinx.coroutines.delay(minOf(TimeUnit.SECONDS.toMillis(interval), left))
+            if (!Instant.now().isBefore(deadline)) break
+            val answer = try {
+                http("PollLogin", poll)
+            } catch (e: java.io.IOException) {
+                if (e is javax.net.ssl.SSLException || e is java.net.ProtocolException) throw e
+                recovering(true)
+                continue
+            }
+            recovering(false)
             when(answer.getString("status")) {
                 "pending" -> continue
                 "approved" -> {
@@ -63,10 +101,12 @@ class Transport(private val key: String = "") {
                     BearerVault(ctx).save(token)
                     return
                 }
-                else -> error("denied")
+                "denied" -> throw PairingFailure("기기 연결이 거절됐습니다.")
+                "expired" -> throw PairingFailure("승인 시간이 지났습니다. 다시 연결하세요.")
+                else -> throw PairingFailure("승인 상태를 확인할 수 없습니다.")
             }
         }
-        error("expired")
+        throw PairingFailure("승인 시간이 지났습니다. 다시 연결하세요.")
     }
 
     fun upload(id:String,file:File,hash:String,allowed:()->Boolean):String {
