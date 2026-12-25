@@ -1,0 +1,5 @@
+cli:
+  mobile:
+    targets: [android]
+    application_id: com.tongmun.phoneman
+    origin: https://jw.tongmun.com
